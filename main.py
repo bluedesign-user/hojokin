@@ -71,6 +71,7 @@ def process_items(
             url=item.url,
             body=item.summary,
             deadline=item.deadline,
+            published_at=item.published_at,
         ):
             skip_count += 1
             continue

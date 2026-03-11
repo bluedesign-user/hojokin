@@ -119,6 +119,9 @@ SAGA_KEYWORDS: List[str] = [
 # 概要の最大文字数
 SUMMARY_MAX_LENGTH: int = 100
 
+# 初回実行時・DB リセット後に遡って取得する日数（それ以前の情報は通知しない）
+LOOKBACK_DAYS: int = int(os.environ.get("LOOKBACK_DAYS", "60"))
+
 
 # ---------------------------------------------------------------------------
 # Chatwork 通知テンプレート

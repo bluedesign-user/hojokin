@@ -7,10 +7,10 @@
 """
 import logging
 import re
-from datetime import date
+from datetime import date, timedelta
 from typing import Optional
 
-from config import EXCLUDE_KEYWORDS, SAGA_KEYWORDS, SUBSIDY_KEYWORDS
+from config import EXCLUDE_KEYWORDS, LOOKBACK_DAYS, SAGA_KEYWORDS, SUBSIDY_KEYWORDS
 
 logger = logging.getLogger(__name__)
 
@@ -93,17 +93,43 @@ def is_deadline_passed(deadline_str: Optional[str]) -> bool:
     return False
 
 
+def is_too_old(published_at: Optional[str]) -> bool:
+    """
+    公開日が LOOKBACK_DAYS 日より古い場合 True を返す。
+    公開日が不明な場合は安全側（False）を返す。
+    """
+    if not published_at or published_at == "":
+        return False
+    parsed = _extract_date_str(published_at)
+    if not parsed:
+        return False
+    try:
+        pub = date.fromisoformat(parsed)
+        cutoff = date.today() - timedelta(days=LOOKBACK_DAYS)
+        if pub < cutoff:
+            logger.debug("古すぎる記事: %s (%s, cutoff=%s)", published_at, parsed, cutoff)
+            return True
+    except ValueError:
+        pass
+    return False
+
+
 def should_notify(
     title: str,
     url: str,
     body: str = "",
     deadline: Optional[str] = None,
+    published_at: Optional[str] = None,
 ) -> bool:
     """
     通知すべき案件かどうかを総合判定する。
     True: 通知対象
     False: スキップ
     """
+    if is_too_old(published_at):
+        logger.info("スキップ（%d日以上前）: %s", LOOKBACK_DAYS, title[:60])
+        return False
+
     if is_excluded(title, body):
         logger.info("スキップ（除外キーワード）: %s", title[:60])
         return False

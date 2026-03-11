@@ -28,37 +28,42 @@ SUPPORT_URL = "https://sagaperch.jp/support/purpose-subsidy.php"
 BASE_URL = "https://sagaperch.jp"
 
 # 一覧ページのリンクセレクタ（サイト構造変更時に変更する）
+# sagaperch.jp: li > a (class="new" or None) が各ニュース記事へのリンク
+# NOTE: class="new" は最新マーク付きのみ。全件取得はフォールバックで対応
 LIST_LINK_SELECTORS = [
-    "div.newsList a",       # ニュース一覧の一般的な構造
+    "li a",                 # sagaperch.jp 実際の構造（全件）
+    "ul#news_list li a",
+    "div.newsList a",
     "ul.newsList li a",
     "table.list a",
     "div.list a",
-    "main a",               # フォールバック
-    "article a",
-    "#content a",
 ]
 
 # 詳細ページのタイトルセレクタ
+# sagaperch.jp 実際の構造: section.detail div.inner h3
 DETAIL_TITLE_SELECTORS = [
+    "section.detail div.inner h3",   # sagaperch.jp 実際の構造
+    "article h3",
     "h1.newsTitle",
     "h1.title",
     "div.newsDetail h1",
-    "article h1",
-    "h1",
 ]
 
 # 詳細ページの本文セレクタ
+# sagaperch.jp: section.detail div.inner div.content
 DETAIL_BODY_SELECTORS = [
+    "section.detail div.inner div.content",  # sagaperch.jp 実際の構造
+    "section.detail",
     "div.newsDetail",
     "div.newsBody",
     "article.news",
-    "div.content",
     "main",
-    "#content",
 ]
 
 # 詳細ページの公開日セレクタ
+# sagaperch.jp: section.detail div.inner div.info (例: "補助金2026.03.09")
 DETAIL_DATE_SELECTORS = [
+    "section.detail div.inner div.info",  # sagaperch.jp 実際の構造
     "span.date",
     "p.date",
     "div.date",
@@ -90,43 +95,31 @@ class SagaperchCrawler(BaseCrawler):
             logger.debug("[sagaperch] %s から %d 件のリンクを取得", target_url, len(found))
             urls.extend(found)
 
-        # 重複除去・同一ページ除去
+        # 重複除去・クエリパラメータ除去・同一ページ除去
         seen: set[str] = set()
         result: List[str] = []
         for u in urls:
-            if u not in seen and u not in (LIST_URL, SUPPORT_URL):
-                seen.add(u)
-                result.append(u)
+            # クエリパラメータを除去した正規化URL で重複チェック
+            clean_u = u.split("?")[0]
+            if clean_u not in seen and clean_u not in (LIST_URL, SUPPORT_URL):
+                seen.add(clean_u)
+                result.append(clean_u)
 
         return result
 
     def _extract_links(self, soup: BeautifulSoup, base_url: str) -> List[str]:
-        """セレクタを順番に試して a タグの href を収集する"""
+        """
+        /news/数字.php 形式の URL のみを収集する。
+        sagaperch.jp のニュース記事ページはこのパターンで統一されている。
+        """
         links: List[str] = []
-
-        for selector in LIST_LINK_SELECTORS:
-            elements = soup.select(selector)
-            if elements:
-                for el in elements:
-                    href = el.get("href", "")
-                    if not href:
-                        continue
-                    abs_url = to_absolute(href, base_url)
-                    # sagaperch.jp のページのみ対象
-                    if "sagaperch.jp" in abs_url and is_valid_url(abs_url):
-                        links.append(abs_url)
-                if links:
-                    break
-
-        # セレクタで取れなければ全 <a> から sagaperch.jp リンクを探す
-        if not links:
-            for a in soup.find_all("a", href=True):
-                href = a["href"]
-                abs_url = to_absolute(href, base_url)
-                if "sagaperch.jp/news/" in abs_url or "sagaperch.jp/support/" in abs_url:
-                    if is_valid_url(abs_url):
-                        links.append(abs_url)
-
+        for a in soup.find_all("a", href=True):
+            href = a["href"]
+            abs_url = to_absolute(href, base_url)
+            # /news/6桁数字.php のみ対象（一覧ページ・ナビゲーションを除外）
+            if re.search(r"sagaperch\.jp/news/\d+\.php$", abs_url):
+                if is_valid_url(abs_url):
+                    links.append(abs_url)
         return links
 
     def parse_detail(self, url: str) -> Optional[SubsidyItem]:
@@ -173,15 +166,20 @@ class SagaperchCrawler(BaseCrawler):
     def _extract_title(self, soup: BeautifulSoup) -> str:
         for selector in DETAIL_TITLE_SELECTORS:
             el = soup.select_one(selector)
-            if el and el.get_text(strip=True):
-                return el.get_text(strip=True)
-        # フォールバック: <title> タグ
+            if el:
+                text = el.get_text(strip=True)
+                # ロゴ要素（h1.logo）や短すぎるものは除外
+                if text and len(text) > 5 and "Saga Industrial" not in text:
+                    return text
+        # フォールバック: <title> タグ（sagaperch.jp は title に記事タイトルが入る）
         title_tag = soup.find("title")
         if title_tag:
             t = title_tag.get_text(strip=True)
-            # サイト名を除去
-            t = re.sub(r"\s*[|\-｜]\s*佐賀県産業イノベーションセンター.*$", "", t)
-            return t.strip()
+            # " | お知らせ | 佐賀県産業イノベーションセンター" などを除去
+            t = re.sub(r"\s*[|｜]\s*.+$", "", t)
+            t = t.strip()
+            if t:
+                return t
         return ""
 
     def _extract_body_html(self, soup: BeautifulSoup) -> str:
@@ -196,11 +194,16 @@ class SagaperchCrawler(BaseCrawler):
             el = soup.select_one(selector)
             if el:
                 raw = el.get("datetime", "") or el.get_text(strip=True)
+                # sagaperch.jp の div.info は "補助金2026.03.09" 形式
+                # YYYY.MM.DD パターンも対応
+                dot_m = re.search(r"(\d{4})\.(\d{1,2})\.(\d{1,2})", raw)
+                if dot_m:
+                    return f"{dot_m.group(1)}-{int(dot_m.group(2)):02d}-{int(dot_m.group(3)):02d}"
                 normalized = normalize_date(raw)
                 if normalized:
                     return normalized
         # フォールバック: テキストから日付を探す
-        m = re.search(r"(\d{4})[年/-](\d{1,2})[月/-](\d{1,2})[日]?", full_text)
+        m = re.search(r"(\d{4})[年/.\-](\d{1,2})[月/.\-](\d{1,2})[日]?", full_text)
         if m:
             return f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
         return ""
