@@ -1,0 +1,60 @@
+name: 補助金監視
+
+on:
+  schedule:
+    # 毎日 9:00 JST (= 00:00 UTC) と 15:00 JST (= 06:00 UTC) に実行
+    - cron: "0 0 * * *"
+    - cron: "0 6 * * *"
+  workflow_dispatch:  # 手動実行も可能
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      # ── コードのチェックアウト ───────────────────────────────────────────
+      - name: リポジトリをチェックアウト
+        uses: actions/checkout@v4
+
+      # ── Python 環境のセットアップ ─────────────────────────────────────────
+      - name: Python 3.11 をセットアップ
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      # ── 依存ライブラリのインストール ──────────────────────────────────────
+      - name: 依存ライブラリをインストール
+        run: pip install -r requirements.txt
+
+      # ── DB キャッシュの復元（送信済み情報を引き継ぐ） ─────────────────────
+      - name: DB キャッシュを復元
+        uses: actions/cache@v4
+        with:
+          path: data/hojokin.db
+          key: hojokin-db-${{ github.run_number }}
+          restore-keys: |
+            hojokin-db-
+
+      # ── DB ディレクトリ作成 ───────────────────────────────────────────────
+      - name: data ディレクトリを作成
+        run: mkdir -p data
+
+      # ── メイン処理の実行 ─────────────────────────────────────────────────
+      - name: 補助金監視を実行
+        env:
+          CHATWORK_API_TOKEN: ${{ secrets.CHATWORK_API_TOKEN }}
+          CHATWORK_ROOM_ID: ${{ secrets.CHATWORK_ROOM_ID }}
+          DB_PATH: data/hojokin.db
+          LOG_LEVEL: INFO
+        run: python main.py
+
+      # ── 実行ログのアップロード（デバッグ用） ──────────────────────────────
+      - name: ログを Artifact に保存
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: monitor-log-${{ github.run_number }}
+          path: data/
+          retention-days: 7
