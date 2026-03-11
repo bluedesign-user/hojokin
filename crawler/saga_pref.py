@@ -77,57 +77,47 @@ class SagaPrefCrawler(BaseCrawler):
     list_url = LIST_URL
 
     def fetch_list(self) -> List[str]:
-        """一覧ページ・トップページから詳細ページ URL を収集する"""
+        """
+        事業者支援一覧ページから kiji 詳細ページ URL を収集する。
+        TOPページはリンクが多すぎるため使用しない。
+        """
         urls: List[str] = []
 
-        for target_url in [LIST_URL, TOP_URL]:
-            html = self.fetch_html(target_url)
-            if not html:
-                logger.warning("一覧ページ取得失敗: %s", target_url)
-                continue
+        # list00616.html のみを対象とする（TOPページは除外）
+        html = self.fetch_html(LIST_URL)
+        if not html:
+            logger.warning("一覧ページ取得失敗: %s", LIST_URL)
+            return []
 
-            soup = BeautifulSoup(html, "lxml")
-            found = self._extract_links(soup, target_url)
-            logger.debug("[saga_pref] %s から %d 件のリンク取得", target_url, len(found))
-            urls.extend(found)
+        soup = BeautifulSoup(html, "lxml")
+        found = self._extract_links(soup, LIST_URL)
+        logger.debug("[saga_pref] %s から %d 件のリンク取得", LIST_URL, len(found))
+        urls.extend(found)
 
         # 重複除去
         seen: set[str] = set()
         result: List[str] = []
         for u in urls:
-            if u not in seen:
-                seen.add(u)
-                result.append(u)
+            clean_u = u.split("?")[0]
+            if clean_u not in seen:
+                seen.add(clean_u)
+                result.append(clean_u)
 
         return result
 
     def _extract_links(self, soup: BeautifulSoup, base_url: str) -> List[str]:
-        """セレクタを試してリンクを収集する"""
+        """
+        kiji ページ（個別案件）の URL のみを収集する。
+        pref.saga.lg.jp/kiji数字/index.html パターンに限定する。
+        """
         links: List[str] = []
-
-        for selector in LIST_LINK_SELECTORS:
-            elements = soup.select(selector)
-            if elements:
-                for el in elements:
-                    href = el.get("href", "")
-                    if not href:
-                        continue
-                    abs_url = to_absolute(href, base_url)
-                    if "pref.saga.lg.jp" in abs_url and is_valid_url(abs_url):
-                        links.append(abs_url)
-                if links:
-                    break
-
-        # セレクタで取れなければ全 <a> から kiji ページリンクを探す
-        if not links:
-            for a in soup.find_all("a", href=True):
-                href = a["href"]
-                abs_url = to_absolute(href, base_url)
-                if "pref.saga.lg.jp" in abs_url and is_valid_url(abs_url):
+        for a in soup.find_all("a", href=True):
+            href = a["href"]
+            abs_url = to_absolute(href, base_url)
+            # kiji + 数字 + index.html パターンのみ（個別案件ページ）
+            if re.search(r"pref\.saga\.lg\.jp/kiji\d+/", abs_url):
+                if is_valid_url(abs_url):
                     links.append(abs_url)
-
-        # kiji ページ（個別案件）だけに絞る
-        links = [u for u in links if "kiji" in u or "list" in u]
         return links
 
     def parse_detail(self, url: str) -> Optional[SubsidyItem]:
