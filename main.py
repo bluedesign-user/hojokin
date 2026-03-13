@@ -6,7 +6,9 @@
   1. 佐賀県産業イノベーションセンター を巡回（第1優先）
   2. 佐賀県公式サイト を巡回（第2優先）
   3. Jグランツ で補完検索（第3優先）
-  4. フィルタリング → 未送信ならDB保存 → Chatwork通知
+  4. 唐津市役所 を巡回（第4優先）
+  5. 唐津商工会議所 を巡回（第5優先）
+  6. フィルタリング → 未送信ならDB保存 → Chatwork通知
 """
 import logging
 import os
@@ -15,6 +17,8 @@ from typing import List, Tuple
 
 from config import LOG_LEVEL
 from crawler.jgrants import JgrantsCrawler
+from crawler.karatsu_cci import KaratsuCCICrawler
+from crawler.karatsu_city import KaratsuCityCrawler
 from crawler.saga_pref import SagaPrefCrawler
 from crawler.sagaperch import SagaperchCrawler
 from filters.rules import should_notify
@@ -43,6 +47,8 @@ CRAWLERS = [
     SagaperchCrawler(),   # 第1優先
     SagaPrefCrawler(),    # 第2優先
     JgrantsCrawler(),     # 第3優先
+    KaratsuCityCrawler(), # 第4優先
+    KaratsuCCICrawler(),  # 第5優先
 ]
 
 

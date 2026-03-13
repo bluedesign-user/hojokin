@@ -114,6 +114,7 @@ EXCLUDE_KEYWORDS: List[str] = [
 SAGA_KEYWORDS: List[str] = [
     "佐賀県", "佐賀", "sagaperch", "sagaperch.jp",
     "pref.saga.lg.jp",
+    "唐津", "karatsu",
 ]
 
 # 概要の最大文字数
