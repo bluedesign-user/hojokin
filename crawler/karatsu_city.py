@@ -4,6 +4,8 @@
 監視対象:
   - 産業支援・産業活性化: https://www.city.karatsu.lg.jp/life/7/40/
   - 商工業:               https://www.city.karatsu.lg.jp/life/7/44/
+  - 補助金・助成・手当:   https://www.city.karatsu.lg.jp/life/sub/6/
+  - 高齢者・介護助成:     https://www.city.karatsu.lg.jp/kenko/fukushi/koresha/jose/
 
 唐津市の CMS は /page/数字.html 形式の個別記事 URL を使用する。
 """
@@ -25,8 +27,10 @@ logger = logging.getLogger(__name__)
 BASE_URL = "https://www.city.karatsu.lg.jp"
 
 LIST_URLS = [
-    "https://www.city.karatsu.lg.jp/life/7/40/",  # 産業支援・産業活性化
-    "https://www.city.karatsu.lg.jp/life/7/44/",  # 商工業
+    "https://www.city.karatsu.lg.jp/life/7/40/",                    # 産業支援・産業活性化
+    "https://www.city.karatsu.lg.jp/life/7/44/",                    # 商工業
+    "https://www.city.karatsu.lg.jp/life/sub/6/",                   # 補助金・助成・手当
+    "https://www.city.karatsu.lg.jp/kenko/fukushi/koresha/jose/",   # 高齢者・介護助成
 ]
 
 # 個別記事の URL パターン（/page/数字.html）

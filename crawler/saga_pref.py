@@ -2,8 +2,9 @@
 佐賀県公式サイト (pref.saga.lg.jp) クローラー
 
 監視対象:
-  - 事業者支援一覧: https://www.pref.saga.lg.jp/list00616.html
-  - トップページ:   https://www.pref.saga.lg.jp/
+  - 事業者支援一覧:     https://www.pref.saga.lg.jp/list00616.html
+  - 健康福祉支援・補助: https://www.pref.saga.lg.jp/list00575.html
+  - 介護保険関連:       https://www.pref.saga.lg.jp/list00573.html
 
 セレクタ設定はこのファイル内で管理する。
 """
@@ -22,8 +23,12 @@ from utils.url import is_valid_url, to_absolute
 logger = logging.getLogger(__name__)
 
 # ── セレクタ設定 ──────────────────────────────────────────────────────────────
-LIST_URL = "https://www.pref.saga.lg.jp/list00616.html"
-TOP_URL = "https://www.pref.saga.lg.jp/"
+LIST_URLS = [
+    "https://www.pref.saga.lg.jp/list00616.html",  # 事業者支援
+    "https://www.pref.saga.lg.jp/list00575.html",  # 健康福祉支援・補助
+    "https://www.pref.saga.lg.jp/list00573.html",  # 介護保険関連
+]
+LIST_URL = LIST_URLS[0]  # BaseCrawler の list_url 属性用
 BASE_URL = "https://www.pref.saga.lg.jp"
 
 # 一覧ページのリンクセレクタ
@@ -78,21 +83,21 @@ class SagaPrefCrawler(BaseCrawler):
 
     def fetch_list(self) -> List[str]:
         """
-        事業者支援一覧ページから kiji 詳細ページ URL を収集する。
+        各一覧ページから kiji 詳細ページ URL を収集する。
         TOPページはリンクが多すぎるため使用しない。
         """
         urls: List[str] = []
 
-        # list00616.html のみを対象とする（TOPページは除外）
-        html = self.fetch_html(LIST_URL)
-        if not html:
-            logger.warning("一覧ページ取得失敗: %s", LIST_URL)
-            return []
+        for target_url in LIST_URLS:
+            html = self.fetch_html(target_url)
+            if not html:
+                logger.warning("一覧ページ取得失敗: %s", target_url)
+                continue
 
-        soup = BeautifulSoup(html, "lxml")
-        found = self._extract_links(soup, LIST_URL)
-        logger.debug("[saga_pref] %s から %d 件のリンク取得", LIST_URL, len(found))
-        urls.extend(found)
+            soup = BeautifulSoup(html, "lxml")
+            found = self._extract_links(soup, target_url)
+            logger.debug("[saga_pref] %s から %d 件のリンク取得", target_url, len(found))
+            urls.extend(found)
 
         # 重複除去
         seen: set[str] = set()
