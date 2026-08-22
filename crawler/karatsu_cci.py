@@ -46,15 +46,25 @@ DATE_SELECTORS = [
     "p[class*='date']",
 ]
 
-# 詳細ページのタイトルセレクタ
+# 詳細ページのタイトルセレクタ（上から順に試す）
+# このサイトの記事タイトルは h3。h1 は全ページ共通のサイト名なので後ろに置く。
+# (2026-08-22: h1 を先に見ていたため、記事名ではなく
+#  「唐津商工会議所|唐津商工会議所のホームページ」が保存されていた)
 DETAIL_TITLE_SELECTORS = [
     "h1.articleTitle",
     "h2.articleTitle",
     "div.detail-title",
     "article h1",
     "main h1",
+    "h3",
     "h1",
     "h2",
+]
+
+# サイト共通の見出し。記事タイトルではないので採用しない。
+SITE_NAME_PATTERNS = [
+    re.compile(r"^唐津商工会議所\s*[|｜]"),
+    re.compile(r"^唐津商工会議所(のホームページ)?$"),
 ]
 
 # 詳細ページの本文セレクタ
@@ -73,6 +83,10 @@ SKIP_URL_PATTERNS = [
     re.compile(r"javascript:"),
     re.compile(r"karatsu\.or\.jp/$"),       # トップページ自体
     re.compile(r"karatsu\.or\.jp/pages/\d+$"),  # 汎用ページ（詳細なし）
+    # 一覧・ページャのリンク。記事ではないので詳細として解析しない
+    # (2026-08-22: view=list の一覧 URL が1件として保存されていた)
+    re.compile(r"[?&]view=list"),
+    re.compile(r"[?&]block\d+_limit="),
 ]
 
 
@@ -159,18 +173,27 @@ class KaratsuCCICrawler(BaseCrawler):
             summary=summary,
         )
 
+    @staticmethod
+    def _is_site_name(text: str) -> bool:
+        """サイト共通の見出し（記事タイトルではない）か判定する"""
+        return any(p.search(text) for p in SITE_NAME_PATTERNS)
+
     def _extract_title(self, soup: BeautifulSoup, url: str = "") -> str:
         for selector in DETAIL_TITLE_SELECTORS:
             el = soup.select_one(selector)
             if el:
                 text = el.get_text(strip=True)
-                if text and len(text) > 3:
+                if text and len(text) > 3 and not self._is_site_name(text):
                     return text
+
+        # フォールバック: <title>。末尾のサイト名だけを落とす。
+        # 以前は最初の「|」以降を全部切っていたため、記事名に「|」が
+        # 含まれると本題まで削れていた。
         title_tag = soup.find("title")
         if title_tag:
             t = title_tag.get_text(strip=True)
-            t = re.sub(r"\s*[|｜]\s*.+$", "", t).strip()
-            if t:
+            t = re.sub(r"\s*[|｜]\s*唐津商工会議所.*$", "", t).strip()
+            if t and not self._is_site_name(t):
                 return t
         return ""
 
