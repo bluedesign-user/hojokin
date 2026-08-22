@@ -15,7 +15,7 @@ import os
 import sys
 from typing import List, Tuple
 
-from config import LOG_LEVEL
+from config import LOG_LEVEL, MAX_NOTIFY_PER_RUN, SEED_ONLY
 from crawler.jgrants import JgrantsCrawler
 from crawler.karatsu_cci import KaratsuCCICrawler
 from crawler.karatsu_city import KaratsuCityCrawler
@@ -58,17 +58,23 @@ CRAWLERS = [
 
 def process_items(
     items: List[SubsidyItem],
-    notifier: ChatworkNotifier,
-) -> Tuple[int, int, int]:
+    notifier,
+    already_sent_total: int = 0,
+) -> Tuple[int, int, int, int]:
     """
     案件リストを処理してChatworkに通知する。
 
+    Args:
+        notifier: 通知クライアント。SEED_ONLY のときは None。
+        already_sent_total: 同じ実行内で既に通知した件数（上限判定に使う）
+
     Returns:
-        (sent_count, skip_count, error_count)
+        (sent_count, skip_count, error_count, suppressed_count)
     """
     sent_count = 0
     skip_count = 0
     error_count = 0
+    suppressed_count = 0
 
     for item in items:
         # ── フィルタリング ──────────────────────────────────────────────
@@ -88,6 +94,22 @@ def process_items(
             skip_count += 1
             continue
 
+        # ── シード実行: 通知せず「送信済み」として記録するだけ ──────────
+        if SEED_ONLY:
+            save_item(item, sent=False)
+            mark_as_sent(item)
+            sent_count += 1
+            logger.info("シード登録（通知なし）: %s", item.title[:60])
+            continue
+
+        # ── 安全弁: 1回の実行で通知しすぎない ───────────────────────────
+        # DB を失うと全件が「新着」になる。その状態で送り切ると部屋が埋まるので、
+        # 上限を超えたら通知を止め、DB にも記録しない（復旧後に届けられるように残す）。
+        if MAX_NOTIFY_PER_RUN and (already_sent_total + sent_count) >= MAX_NOTIFY_PER_RUN:
+            suppressed_count += 1
+            logger.warning("上限超過のため通知を抑制: %s", item.title[:60])
+            continue
+
         # ── DB 保存（sent=False で先に記録してから通知 → 整合性保護） ───
         save_item(item, sent=False)
 
@@ -101,7 +123,7 @@ def process_items(
             error_count += 1
             logger.error("通知失敗: %s", item.title[:60])
 
-    return sent_count, skip_count, error_count
+    return sent_count, skip_count, error_count, suppressed_count
 
 
 def main() -> None:
@@ -112,30 +134,38 @@ def main() -> None:
     # DB 初期化
     init_db()
 
-    # Chatwork 通知クライアント初期化
-    try:
-        notifier = ChatworkNotifier()
-    except ValueError as e:
-        logger.critical("設定エラー: %s", e)
-        logger.critical(
-            "CHATWORK_API_TOKEN と CHATWORK_ROOM_ID を .env または環境変数に設定してください"
-        )
-        sys.exit(1)
+    # Chatwork 通知クライアント初期化（シード実行では通知しないので作らない）
+    notifier = None
+    if SEED_ONLY:
+        logger.warning("SEED_ONLY: 通知せずに DB へ「送信済み」として登録します")
+    else:
+        try:
+            notifier = ChatworkNotifier()
+        except ValueError as e:
+            logger.critical("設定エラー: %s", e)
+            logger.critical(
+                "CHATWORK_API_TOKEN と CHATWORK_ROOM_ID を .env または環境変数に設定してください"
+            )
+            sys.exit(1)
 
     total_crawled = 0
     total_sent = 0
     total_skipped = 0
     total_errors = 0
+    total_suppressed = 0
 
     # ── 各クローラーを順番に実行 ─────────────────────────────────────────
     for crawler in CRAWLERS:
         try:
             items = crawler.crawl()
             total_crawled += len(items)
-            sent, skipped, errors = process_items(items, notifier)
+            sent, skipped, errors, suppressed = process_items(
+                items, notifier, already_sent_total=total_sent
+            )
             total_sent += sent
             total_skipped += skipped
             total_errors += errors
+            total_suppressed += suppressed
         except Exception as e:
             logger.error(
                 "[%s] クローラーエラー: %s", crawler.source_label, e, exc_info=True
@@ -149,11 +179,22 @@ def main() -> None:
     logger.info("  新規通知数: %d", total_sent)
     logger.info("  スキップ数: %d", total_skipped)
     logger.info("  エラー数  : %d", total_errors)
+    logger.info("  抑制件数  : %d", total_suppressed)
     logger.info("=" * 60)
+
+    if SEED_ONLY:
+        logger.warning(
+            "SEED_ONLY のため通知しませんでした（%d 件を送信済みとして登録）", total_sent
+        )
+        return
 
     # 1件以上通知した場合のみサマリー通知（任意）
     if total_sent > 0:
         notifier.send_summary(total_sent, total_skipped, total_errors)
+
+    # 安全弁が働いた場合は、黙って捨てずに1本だけ警告を出す
+    if total_suppressed > 0:
+        notifier.notify_suppressed(total_suppressed, MAX_NOTIFY_PER_RUN)
 
 
 if __name__ == "__main__":

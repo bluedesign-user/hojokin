@@ -13,8 +13,14 @@ dist/
 build/
 
 # DB（ローカル実行データ）
-data/
+data/*
 *.db
+
+# ただし送信済み管理DBと最終実行時刻はコミットして永続化する（2026-08-22）
+# actions/cache に置いていた頃、7日でキャッシュが消えて既読情報が飛び、
+# 再開時に全件が「新着」になる状態だった。リポジトリに置いて消えないようにする。
+!data/hojokin.db
+!data/last_run.txt
 
 # OS
 .DS_Store
