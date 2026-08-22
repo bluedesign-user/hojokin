@@ -113,3 +113,22 @@ class ChatworkNotifier:
             self._post_message(body)
         except Exception as e:
             logger.warning("サマリー送信失敗: %s", e)
+
+    def notify_suppressed(self, suppressed_count: int, limit: int) -> None:
+        """安全弁で通知を抑制したことを1本だけ知らせる。
+
+        DB (送信済み管理) を失うと全件が「新着」扱いになり、部屋が数十〜百件で
+        埋まる。その事故を防ぐために通知を止めた、という事実は黙って捨てず伝える。
+        """
+        body = (
+            f"[info][title]⚠️ 補助金監視 通知を抑制しました[/title]"
+            f"1回の上限 {limit} 件を超えたため、{suppressed_count} 件の通知を止めました。\n"
+            f"送信済みDBが失われた可能性があります。\n\n"
+            f"対応: リポジトリ bluedesign-user/hojokin で SEED_ONLY=1 の\n"
+            f"シード実行を回して DB を作り直してください "
+            f"(通知せず「送信済み」として登録します)。[/info]"
+        )
+        try:
+            self._post_message(body)
+        except Exception as e:
+            logger.warning("抑制通知の送信失敗: %s", e)

@@ -1,11 +1,47 @@
 name: 補助金監視
 
+# ─────────────────────────────────────────────────────────────────────────────
+# 2026-08-22 改修（なぜ変えたか）
+#
+#   2026-06-26 を最後に実行が止まり、約2か月 誰も気づかなかった。
+#   原因は GitHub の仕様: public リポジトリのスケジュールワークフローは
+#   「リポジトリに60日間 活動が無い」と自動的に無効化される (disabled_inactivity)。
+#   最終 push 2026-04-27 → その60日後 2026-06-26 に最終実行、で完全に一致した。
+#
+#   さらに悪いことに、送信済み管理の SQLite を actions/cache に置いていた。
+#   キャッシュは7日アクセスが無いと消えるため、止まった時点で既読情報も消滅。
+#   そのまま再開すると全件が「新着」になり、部屋が百件超で埋まる状態だった。
+#
+#   対策:
+#     1. DB を cache ではなく **リポジトリにコミット**して永続化する
+#     2. 毎回コミット＆push するので、それ自体が「リポジトリ活動」になり
+#        60日ルールで無効化されなくなる（1 の副産物で 2 が解決する）
+#     3. main.py 側に MAX_NOTIFY_PER_RUN の安全弁を追加（DB を失っても溢れない）
+#
+#   復旧手順が必要になったら workflow_dispatch の seed_only=true で
+#   「通知せず送信済みとして登録」だけを回す。
+# ─────────────────────────────────────────────────────────────────────────────
+
 on:
   schedule:
     # 毎日 9:00 JST (= 00:00 UTC) と 15:00 JST (= 06:00 UTC) に実行
     - cron: "0 0 * * *"
     - cron: "0 6 * * *"
-  workflow_dispatch:  # 手動実行も可能
+  workflow_dispatch:
+    inputs:
+      seed_only:
+        description: "通知せず、見つけた案件を送信済みとしてDBに登録するだけ（DB復旧用）"
+        type: boolean
+        default: false
+
+# DB をコミットして戻すために書き込み権限が要る
+permissions:
+  contents: write
+
+# 同時実行を禁止。二重に走ると DB の push が衝突する
+concurrency:
+  group: hojokin-monitor
+  cancel-in-progress: false
 
 jobs:
   monitor:
@@ -13,44 +49,55 @@ jobs:
     timeout-minutes: 30
 
     steps:
-      # ── コードのチェックアウト ───────────────────────────────────────────
       - name: リポジトリをチェックアウト
         uses: actions/checkout@v4.2.2
 
-      # ── Python 環境のセットアップ ─────────────────────────────────────────
       - name: Python 3.11 をセットアップ
         uses: actions/setup-python@v5.4.0
         with:
           python-version: "3.11"
           cache: "pip"
 
-      # ── 依存ライブラリのインストール ──────────────────────────────────────
       - name: 依存ライブラリをインストール
         run: pip install -r requirements.txt
 
-      # ── DB キャッシュの復元（送信済み情報を引き継ぐ） ─────────────────────
-      - name: DB キャッシュを復元
-        uses: actions/cache@v4.2.0
-        with:
-          path: data/hojokin.db
-          key: hojokin-db-${{ github.run_number }}
-          restore-keys: |
-            hojokin-db-
+      # DB はリポジトリの data/hojokin.db に入っている。無ければ空から始まるが、
+      # その場合も MAX_NOTIFY_PER_RUN の安全弁が効くので溢れない。
+      - name: DB の状態を確認
+        run: |
+          mkdir -p data
+          if [ -f data/hojokin.db ]; then
+            echo "DB あり: $(du -h data/hojokin.db | cut -f1)"
+          else
+            echo "::warning::data/hojokin.db が無い。初回扱いになるため安全弁で通知が抑制される可能性がある"
+          fi
 
-      # ── DB ディレクトリ作成 ───────────────────────────────────────────────
-      - name: data ディレクトリを作成
-        run: mkdir -p data
-
-      # ── メイン処理の実行 ─────────────────────────────────────────────────
       - name: 補助金監視を実行
         env:
           CHATWORK_API_TOKEN: ${{ secrets.CHATWORK_API_TOKEN }}
           CHATWORK_ROOM_ID: ${{ secrets.CHATWORK_ROOM_ID }}
           DB_PATH: data/hojokin.db
           LOG_LEVEL: INFO
+          SEED_ONLY: ${{ inputs.seed_only && '1' || '0' }}
         run: python main.py
 
-      # ── 実行ログのアップロード（デバッグ用） ──────────────────────────────
+      # 毎回コミットする。DB に変化が無くても last_run.txt が変わるので必ず1コミット出る。
+      # これが「リポジトリ活動」になり、60日でスケジュールが無効化されるのを防ぐ。
+      - name: DB をコミットして永続化
+        run: |
+          date -u +"%Y-%m-%dT%H:%M:%SZ" > data/last_run.txt
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f data/hojokin.db data/last_run.txt
+          if git diff --staged --quiet; then
+            echo "変更なし"
+          else
+            git commit -m "chore: 補助金監視の実行結果を保存 [skip ci]"
+            # 同時に別の push が入っていた場合に備えてリベースしてから押す
+            git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
+
       - name: ログを Artifact に保存
         if: always()
         uses: actions/upload-artifact@v4.6.0

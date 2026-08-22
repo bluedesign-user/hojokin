@@ -22,6 +22,15 @@ DB_PATH: str = os.environ.get("DB_PATH", "data/hojokin.db")
 # ログレベル
 LOG_LEVEL: str = os.environ.get("LOG_LEVEL", "INFO")
 
+# シード実行: 通知せず「送信済み」として DB に記録するだけ。
+# DB を失った状態からの復旧時に、過去分が一斉投稿されるのを防ぐために使う。
+SEED_ONLY: bool = os.environ.get("SEED_ONLY", "").lower() in ("1", "true", "yes")
+
+# 1回の実行で通知する上限。これを超えたら通知を止めて警告だけ出す。
+# DB が消えると全件が「新着」になり、部屋が数十〜百件で埋まる事故になるための安全弁。
+# 平常運転では 1 日数件なので 10 で十分。0 を指定すると無制限。
+MAX_NOTIFY_PER_RUN: int = int(os.environ.get("MAX_NOTIFY_PER_RUN", "10"))
+
 
 # ---------------------------------------------------------------------------
 # HTTP クライアント共通設定
