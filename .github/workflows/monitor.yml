@@ -38,10 +38,15 @@ on:
 permissions:
   contents: write
 
-# 同時実行を禁止。二重に走ると DB の push が衝突する
+# 同時実行を禁止。二重に走ると DB の push が衝突する。
+# cancel-in-progress: true にしているのは、キューに詰まった実行が後続を
+# 永久にブロックするのを防ぐため (2026-08-22: runner 待ちで10分以上 queued に
+# なった実行が、翌日のスケジュールを塞ぐ状態になった)。
+# 途中で打ち切られた実行の成果は失われるが、状態は DB 側にあるので
+# 次回の巡回で拾い直せる。「静かに止まる」方が害が大きい。
 concurrency:
   group: hojokin-monitor
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   monitor:
